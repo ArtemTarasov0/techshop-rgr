@@ -1,132 +1,174 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
 
 $pdo = db();
-$orderId = (int)($_GET['order_id'] ?? 0);
-$productId = (int)($_GET['product_id'] ?? 0);
+$orderId = get_int('order_id');
+$productId = get_int('product_id');
 
-$stmt = $pdo->prepare('
-    SELECT oi.*, p.name AS product_name, p.stock_quantity, o.status AS order_status
-    FROM order_items oi
-    JOIN products p ON p.product_id = oi.product_id
-    JOIN orders o ON o.order_id = oi.order_id
-    WHERE oi.order_id = :oid AND oi.product_id = :pid
-');
+$stmt = $pdo->prepare(
+    'SELECT oi.order_id, oi.product_id, oi.quantity, oi.unit_price,
+            p.name AS product_name, p.stock_quantity,
+            c.full_name AS customer_name, o.status AS order_status
+     FROM order_items oi
+     JOIN orders o ON o.order_id = oi.order_id
+     JOIN customers c ON c.customer_id = o.customer_id
+     JOIN products p ON p.product_id = oi.product_id
+     WHERE oi.order_id = :oid AND oi.product_id = :pid'
+);
 $stmt->execute([':oid' => $orderId, ':pid' => $productId]);
-$item = $stmt->fetch();
+$row = $stmt->fetch();
 
-if (!$item) {
-    flash('error', 'Позицію замовлення не знайдено.');
-    redirect('/order_items/index.php');
+if (!$row) {
+    http_response_code(404);
+    $pageTitle = 'Не знайдено';
+    require __DIR__ . '/../../src/header.php';
+    echo '<div class="alert alert-warning">Позицію замовлення не знайдено.</div>';
+    echo '<a href="/order_items/" class="btn btn-secondary btn-sm">До позицій замовлень</a>';
+    require __DIR__ . '/../../src/footer.php';
+    exit;
 }
 
 $errors = [];
-$quantity = (int)$item['quantity'];
-$unitPrice = (string)$item['unit_price'];
+$old = [
+    'quantity' => (string) $row['quantity'],
+    'unit_price' => (string) $row['unit_price'],
+];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (is_post()) {
     csrf_check();
+    $old['quantity'] = post_str('quantity');
+    $old['unit_price'] = post_str('unit_price');
 
-    $quantity = (int)($_POST['quantity'] ?? 0);
-    $unitPrice = trim($_POST['unit_price'] ?? '');
+    $newQty = $old['quantity'] === '' ? null : post_int('quantity');
+    $priceNormalized = str_replace(',', '.', $old['unit_price']);
+    $newPrice = v_amount($priceNormalized);
 
-    if ($quantity <= 0) {
-        $errors[] = 'Кількість має бути більшою за 0.';
+    if ($newQty === null || $newQty <= 0 || $newQty > 100000) {
+        $errors['quantity'] = 'Введіть цілу кількість від 1 до 100 000.';
     }
-    if (!is_numeric($unitPrice) || (float)$unitPrice <= 0) {
-        $errors[] = 'Ціна за одиницю має бути більшою за 0.';
+    if ($newPrice === null) {
+        $errors['unit_price'] = 'Введіть додатну ціну (наприклад, 1499.50).';
     }
 
     if (!$errors) {
         try {
             $pdo->beginTransaction();
 
-            $lockItem = $pdo->prepare('SELECT quantity FROM order_items WHERE order_id = :oid AND product_id = :pid FOR UPDATE');
-            $lockItem->execute([':oid' => $orderId, ':pid' => $productId]);
-            $current = $lockItem->fetch();
-            if (!$current) {
-                throw new RuntimeException('Позицію не знайдено.');
+            $ordStmt = $pdo->prepare('SELECT status FROM orders WHERE order_id = :oid FOR UPDATE');
+            $ordStmt->execute([':oid' => $orderId]);
+            $order = $ordStmt->fetch();
+
+            $itemStmt = $pdo->prepare(
+                'SELECT quantity FROM order_items WHERE order_id = :oid AND product_id = :pid FOR UPDATE'
+            );
+            $itemStmt->execute([':oid' => $orderId, ':pid' => $productId]);
+            $curItem = $itemStmt->fetch();
+
+            if (!$order || !$curItem) {
+                $pdo->rollBack();
+                flash('warning', 'Позицію не знайдено.');
+                redirect('/order_items/?order_id=' . $orderId);
             }
 
-            $diff = $quantity - (int)$current['quantity'];
-            if ($item['order_status'] !== 'скасовано' && $diff !== 0) {
-                $lockProd = $pdo->prepare('SELECT stock_quantity FROM products WHERE product_id = :pid FOR UPDATE');
-                $lockProd->execute([':pid' => $productId]);
-                $prod = $lockProd->fetch();
+            $oldQty = (int) $curItem['quantity'];
+            $diff = $newQty - $oldQty;
 
-                if ($diff > 0 && (!$prod || (int)$prod['stock_quantity'] < $diff)) {
-                    throw new RuntimeException("Недостатньо товару на складі для збільшення кількості (доступно ще: {$prod['stock_quantity']} шт.).");
+            if ($order['status'] !== 'скасовано' && $diff !== 0) {
+                $prodStmt = $pdo->prepare(
+                    'SELECT stock_quantity FROM products WHERE product_id = :pid FOR UPDATE'
+                );
+                $prodStmt->execute([':pid' => $productId]);
+                $stock = (int) $prodStmt->fetchColumn();
+
+                if ($diff > 0 && $stock < $diff) {
+                    $pdo->rollBack();
+                    $maxQty = $oldQty + $stock;
+                    $errors['quantity'] = "Недостатньо на складі (доступно ще {$stock} шт., максимум для позиції: {$maxQty} шт.).";
+                } elseif ($diff > 0) {
+                    $updStock = $pdo->prepare(
+                        'UPDATE products SET stock_quantity = stock_quantity - :d WHERE product_id = :pid'
+                    );
+                    $updStock->execute([':d' => $diff, ':pid' => $productId]);
+                } else {
+                    $updStock = $pdo->prepare(
+                        'UPDATE products SET stock_quantity = stock_quantity + :d WHERE product_id = :pid'
+                    );
+                    $updStock->execute([':d' => abs($diff), ':pid' => $productId]);
                 }
-
-                $updStock = $pdo->prepare('UPDATE products SET stock_quantity = stock_quantity - :diff WHERE product_id = :pid');
-                $updStock->execute([':diff' => $diff, ':pid' => $productId]);
             }
 
-            $updItem = $pdo->prepare('
-                UPDATE order_items
-                SET quantity = :qty, unit_price = :price
-                WHERE order_id = :oid AND product_id = :pid
-            ');
-            $updItem->execute([
-                ':qty'   => $quantity,
-                ':price' => number_format((float)$unitPrice, 2, '.', ''),
-                ':oid'   => $orderId,
-                ':pid'   => $productId,
-            ]);
-
-            $pdo->commit();
-            flash('success', 'Позицію замовлення оновлено.');
-            redirect('/order_items/index.php?order_id=' . $orderId);
-        } catch (Throwable $e) {
+            if (!$errors) {
+                $updItem = $pdo->prepare(
+                    'UPDATE order_items
+                     SET quantity = :qty, unit_price = :price
+                     WHERE order_id = :oid AND product_id = :pid'
+                );
+                $updItem->execute([
+                    ':qty' => $newQty,
+                    ':price' => $newPrice,
+                    ':oid' => $orderId,
+                    ':pid' => $productId,
+                ]);
+                $pdo->commit();
+                flash('success', 'Позицію оновлено.');
+                redirect('/order_items/?order_id=' . $orderId);
+            }
+        } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
-            $errors[] = $e instanceof RuntimeException
-                ? $e->getMessage()
-                : 'Помилка бази даних під час оновлення позиції.';
+            error_log('Order item update error: ' . $e->getMessage());
+            $errors['form'] = 'Не вдалося оновити позицію.';
         }
     }
 }
 
-$pageTitle = 'Редагування позиції — TechShop';
-require_once __DIR__ . '/../../src/header.php';
+$pageTitle = 'Редагування позиції';
+require __DIR__ . '/../../src/header.php';
 ?>
+<h1 class="h3 mb-3">Редагування позиції замовлення #<?= $orderId ?></h1>
 
-<h1 class="h3 mb-3">Редагувати позицію у замовленні #<?= $orderId ?></h1>
+<div class="card shadow-sm" style="max-width: 600px;">
+    <div class="card-body">
+        <?php if (isset($errors['form'])): ?>
+            <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>
+        <?php endif; ?>
 
-<?php if ($errors): ?>
-    <div class="alert alert-danger" style="max-width: 600px;">
-        <ul class="mb-0">
-            <?php foreach ($errors as $err): ?>
-                <li><?= h($err) ?></li>
-            <?php endforeach; ?>
-        </ul>
+        <dl class="row small mb-3">
+            <dt class="col-sm-4 text-muted">Клієнт</dt>
+            <dd class="col-sm-8"><?= h($row['customer_name']) ?></dd>
+            <dt class="col-sm-4 text-muted">Товар</dt>
+            <dd class="col-sm-8"><?= h($row['product_name']) ?></dd>
+            <dt class="col-sm-4 text-muted">Статус замовлення</dt>
+            <dd class="col-sm-8"><?= h($row['order_status']) ?></dd>
+            <dt class="col-sm-4 text-muted">Вільний залишок</dt>
+            <dd class="col-sm-8"><?= (int) $row['stock_quantity'] ?> шт.</dd>
+        </dl>
+
+        <form method="post" action="/order_items/edit.php?order_id=<?= $orderId ?>&product_id=<?= $productId ?>" novalidate>
+            <?= csrf_field() ?>
+
+            <div class="row">
+                <div class="col-md-6 mb-3">
+                    <label for="quantity" class="form-label">Кількість, шт.</label>
+                    <input type="number" min="1" step="1" id="quantity" name="quantity" class="form-control<?= error_cls($errors, 'quantity') ?>" value="<?= h($old['quantity']) ?>" autofocus>
+                    <?= error_msg($errors, 'quantity') ?>
+                </div>
+                <div class="col-md-6 mb-3">
+                    <label for="unit_price" class="form-label">Ціна за од., грн</label>
+                    <input type="text" inputmode="decimal" id="unit_price" name="unit_price" class="form-control<?= error_cls($errors, 'unit_price') ?>" value="<?= h($old['unit_price']) ?>">
+                    <?= error_msg($errors, 'unit_price') ?>
+                </div>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a href="/order_items/?order_id=<?= $orderId ?>" class="btn btn-outline-secondary">Скасувати</a>
+            </div>
+        </form>
     </div>
-<?php endif; ?>
-
-<form method="post" class="card card-body shadow-sm" style="max-width: 600px;">
-    <?= csrf_field() ?>
-
-    <div class="mb-3">
-        <label class="form-label">Товар</label>
-        <input type="text" class="form-control" disabled value="<?= h($item['product_name']) ?> (на складі: <?= (int)$item['stock_quantity'] ?> шт.)">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Кількість *</label>
-        <input type="number" name="quantity" class="form-control" min="1" required value="<?= (int)$quantity ?>">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Ціна за одиницю (грн) *</label>
-        <input type="number" name="unit_price" class="form-control" step="0.01" min="0.01" required value="<?= h($unitPrice) ?>">
-    </div>
-
-    <div class="d-flex gap-2">
-        <button type="submit" class="btn btn-primary">Оновити</button>
-        <a href="/order_items/index.php?order_id=<?= $orderId ?>" class="btn btn-outline-secondary">Скасувати</a>
-    </div>
-</form>
-
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+</div>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

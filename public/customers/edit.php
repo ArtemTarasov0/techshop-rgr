@@ -1,100 +1,118 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
 
 $pdo = db();
-$id = (int)($_GET['id'] ?? 0);
-
-$stmt = $pdo->prepare('SELECT * FROM customers WHERE customer_id = :id');
+$id = get_int('id');
+$stmt = $pdo->prepare('SELECT customer_id, full_name, email, phone FROM customers WHERE customer_id = :id');
 $stmt->execute([':id' => $id]);
-$customer = $stmt->fetch();
+$row = $stmt->fetch();
 
-if (!$customer) {
-    flash('error', 'Клієнта не знайдено.');
-    redirect('/customers/index.php');
+if (!$row) {
+    http_response_code(404);
+    $pageTitle = 'Не знайдено';
+    require __DIR__ . '/../../src/header.php';
+    echo '<div class="alert alert-warning">Клієнта не знайдено.</div>';
+    echo '<a href="/customers/" class="btn btn-secondary btn-sm">До списку клієнтів</a>';
+    require __DIR__ . '/../../src/footer.php';
+    exit;
 }
 
 $errors = [];
-$fullName = $customer['full_name'];
-$email = $customer['email'];
-$phone = $customer['phone'] ?? '';
+$old = [
+    'full_name' => (string) $row['full_name'],
+    'email' => (string) $row['email'],
+    'phone' => (string) ($row['phone'] ?? ''),
+];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (is_post()) {
     csrf_check();
+    $old['full_name'] = post_str('full_name');
+    $old['email'] = post_str('email');
+    $old['phone'] = post_str('phone');
 
-    $fullName = trim($_POST['full_name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $phone = trim($_POST['phone'] ?? '');
+    if (mb_strlen($old['full_name']) < 2 || mb_strlen($old['full_name']) > 255) {
+        $errors['full_name'] = 'Введіть ім’я та прізвище (від 2 до 255 символів).';
+    }
+    if (!v_email($old['email'])) {
+        $errors['email'] = 'Введіть коректний email.';
+    }
+    if ($old['phone'] !== '' && preg_match('/^[0-9+\-\s()]{5,50}$/', $old['phone']) !== 1) {
+        $errors['phone'] = 'Дозволені цифри, +, -, пробіли та дужки (від 5 до 50 символів).';
+    }
 
-    if ($fullName === '' || mb_strlen($fullName) > 255) {
-        $errors[] = 'Вкажіть коректне ПІБ клієнта (від 1 до 255 символів).';
-    }
-    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254) {
-        $errors[] = 'Вкажіть коректну електронну адресу (email).';
-    }
-    if (mb_strlen($phone) > 50) {
-        $errors[] = 'Номер телефону не може перевищувати 50 символів.';
+    if (!$errors) {
+        $chk = $pdo->prepare('SELECT customer_id FROM customers WHERE email = :email AND customer_id <> :id LIMIT 1');
+        $chk->execute([':email' => $old['email'], ':id' => $id]);
+        if ($chk->fetch()) {
+            $errors['email'] = 'Інший клієнт уже використовує цей email.';
+        }
     }
 
     if (!$errors) {
         try {
-            $upd = $pdo->prepare('UPDATE customers SET full_name = :full_name, email = :email, phone = :phone WHERE customer_id = :id');
+            $upd = $pdo->prepare(
+                'UPDATE customers
+                 SET full_name = :full_name, email = :email, phone = :phone
+                 WHERE customer_id = :id'
+            );
             $upd->execute([
-                ':full_name' => $fullName,
-                ':email'     => $email,
-                ':phone'     => $phone !== '' ? $phone : null,
-                ':id'        => $id,
+                ':full_name' => $old['full_name'],
+                ':email' => $old['email'],
+                ':phone' => $old['phone'] === '' ? null : $old['phone'],
+                ':id' => $id,
             ]);
-            flash('success', 'Дані клієнта оновлено.');
-            redirect('/customers/index.php');
+            flash('success', 'Зміни збережено.');
+            redirect('/customers/');
         } catch (PDOException $e) {
-            if ($e->getCode() === '23000') {
-                $errors[] = 'Інший клієнт уже використовує цю електронну адресу.';
+            if (db_error_code($e) === 1062) {
+                $errors['email'] = 'Інший клієнт уже використовує цей email.';
             } else {
-                $errors[] = 'Помилка бази даних під час оновлення клієнта.';
+                error_log('Customer update error: ' . $e->getMessage());
+                $errors['form'] = 'Не вдалося оновити дані клієнта.';
             }
         }
     }
 }
 
-$pageTitle = 'Редагування клієнта — TechShop';
-require_once __DIR__ . '/../../src/header.php';
+$pageTitle = 'Редагування клієнта';
+require __DIR__ . '/../../src/header.php';
 ?>
+<h1 class="h3 mb-3">Редагування клієнта #<?= $id ?></h1>
 
-<h1 class="h3 mb-3">Редагувати клієнта #<?= $id ?></h1>
+<div class="card shadow-sm" style="max-width: 600px;">
+    <div class="card-body">
+        <?php if (isset($errors['form'])): ?>
+            <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>
+        <?php endif; ?>
 
-<?php if ($errors): ?>
-    <div class="alert alert-danger">
-        <ul class="mb-0">
-            <?php foreach ($errors as $err): ?>
-                <li><?= h($err) ?></li>
-            <?php endforeach; ?>
-        </ul>
+        <form method="post" action="/customers/edit.php?id=<?= $id ?>" novalidate>
+            <?= csrf_field() ?>
+            <div class="mb-3">
+                <label for="full_name" class="form-label">Ім’я та прізвище</label>
+                <input type="text" id="full_name" name="full_name" class="form-control<?= error_cls($errors, 'full_name') ?>" value="<?= h($old['full_name']) ?>" maxlength="255" autofocus>
+                <?= error_msg($errors, 'full_name') ?>
+            </div>
+
+            <div class="mb-3">
+                <label for="email" class="form-label">Email</label>
+                <input type="email" id="email" name="email" class="form-control<?= error_cls($errors, 'email') ?>" value="<?= h($old['email']) ?>" maxlength="254">
+                <?= error_msg($errors, 'email') ?>
+            </div>
+
+            <div class="mb-3">
+                <label for="phone" class="form-label">Телефон (необов’язково)</label>
+                <input type="text" id="phone" name="phone" class="form-control<?= error_cls($errors, 'phone') ?>" value="<?= h($old['phone']) ?>" maxlength="50">
+                <?= error_msg($errors, 'phone') ?>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a href="/customers/" class="btn btn-outline-secondary">Скасувати</a>
+            </div>
+        </form>
     </div>
-<?php endif; ?>
-
-<form method="post" class="card card-body shadow-sm" style="max-width: 600px;">
-    <?= csrf_field() ?>
-
-    <div class="mb-3">
-        <label class="form-label">ПІБ *</label>
-        <input type="text" name="full_name" class="form-control" required maxlength="255" value="<?= h($fullName) ?>">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Email *</label>
-        <input type="email" name="email" class="form-control" required maxlength="254" value="<?= h($email) ?>">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Телефон</label>
-        <input type="text" name="phone" class="form-control" maxlength="50" value="<?= h($phone) ?>">
-    </div>
-
-    <div class="d-flex gap-2">
-        <button type="submit" class="btn btn-primary">Оновити</button>
-        <a href="/customers/index.php" class="btn btn-outline-secondary">Скасувати</a>
-    </div>
-</form>
-
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+</div>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

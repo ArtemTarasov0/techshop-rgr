@@ -1,25 +1,36 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    exit('Метод не дозволено.');
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+if (!is_post()) {
+    redirect('/products/');
 }
 
 csrf_check();
-$id = (int)($_POST['id'] ?? 0);
+
+$id = post_int('id');
+if ($id === null || $id <= 0) {
+    flash('danger', 'Некоректний ідентифікатор товару.');
+    redirect('/products/');
+}
 
 try {
     $stmt = db()->prepare('DELETE FROM products WHERE product_id = :id');
     $stmt->execute([':id' => $id]);
-    flash('ok', 'Товар видалено.');
-} catch (PDOException $e) {
-    if (($e->errorInfo[1] ?? 0) === 1451) {
-        flash('error', 'Неможливо видалити товар, оскільки він фігурує у замовленнях (помилка 1451).');
+    if ($stmt->rowCount() === 0) {
+        flash('warning', 'Товар не знайдено.');
     } else {
-        flash('error', 'Помилка бази даних: ' . $e->getMessage());
+        flash('success', 'Товар видалено.');
+    }
+} catch (PDOException $e) {
+    if (db_error_code($e) === 1451) {
+        flash('danger', 'Неможливо видалити товар: він є у позиціях замовлень.');
+    } else {
+        error_log('Product delete error: ' . $e->getMessage());
+        flash('danger', 'Помилка під час видалення товару.');
     }
 }
 
-redirect('index.php');
+redirect('/products/');

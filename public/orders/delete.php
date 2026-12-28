@@ -1,44 +1,63 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    redirect('/orders/index.php');
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+if (!is_post()) {
+    redirect('/orders/');
 }
 
 csrf_check();
+
+$id = post_int('id');
+if ($id === null || $id <= 0) {
+    flash('danger', 'Некоректний ідентифікатор замовлення.');
+    redirect('/orders/');
+}
+
 $pdo = db();
-$id = (int)($_POST['id'] ?? 0);
 
 try {
     $pdo->beginTransaction();
 
-    $orderStmt = $pdo->prepare('SELECT status FROM orders WHERE order_id = :id FOR UPDATE');
-    $orderStmt->execute([':id' => $id]);
-    $order = $orderStmt->fetch();
+    $curStmt = $pdo->prepare('SELECT status FROM orders WHERE order_id = :id FOR UPDATE');
+    $curStmt->execute([':id' => $id]);
+    $order = $curStmt->fetch();
 
-    if ($order) {
-        if ($order['status'] !== 'скасовано') {
-            $itemsStmt = $pdo->prepare('SELECT product_id, quantity FROM order_items WHERE order_id = :oid');
-            $itemsStmt->execute([':oid' => $id]);
-            $retStmt = $pdo->prepare('UPDATE products SET stock_quantity = stock_quantity + :qty WHERE product_id = :pid');
-            foreach ($itemsStmt->fetchAll() as $item) {
-                $retStmt->execute([':qty' => $item['quantity'], ':pid' => $item['product_id']]);
-            }
-        }
-
-        // Позиції в order_items видаляться автоматично завдяки ON DELETE CASCADE
-        $delStmt = $pdo->prepare('DELETE FROM orders WHERE order_id = :id');
-        $delStmt->execute([':id' => $id]);
+    if (!$order) {
+        $pdo->rollBack();
+        flash('warning', 'Замовлення не знайдено.');
+        redirect('/orders/');
     }
 
+    if ($order['status'] !== 'скасовано') {
+        $itemsStmt = $pdo->prepare(
+            'SELECT product_id, quantity FROM order_items WHERE order_id = :id ORDER BY product_id'
+        );
+        $itemsStmt->execute([':id' => $id]);
+        $restoreStmt = $pdo->prepare(
+            'UPDATE products SET stock_quantity = stock_quantity + :qty WHERE product_id = :pid'
+        );
+        foreach ($itemsStmt->fetchAll() as $item) {
+            $restoreStmt->execute([
+                ':qty' => (int) $item['quantity'],
+                ':pid' => (int) $item['product_id'],
+            ]);
+        }
+    }
+
+    $delStmt = $pdo->prepare('DELETE FROM orders WHERE order_id = :id');
+    $delStmt->execute([':id' => $id]);
+
     $pdo->commit();
-    flash('success', "Замовлення #$id видалено, залишки товарів повернуто на склад.");
-} catch (Throwable $e) {
+    flash('success', "Замовлення #{$id} видалено.");
+} catch (PDOException $e) {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();
     }
-    flash('error', 'Помилка бази даних під час видалення замовлення.');
+    error_log('Order delete error: ' . $e->getMessage());
+    flash('danger', 'Помилка під час видалення замовлення.');
 }
 
-redirect('/orders/index.php');
+redirect('/orders/');

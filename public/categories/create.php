@@ -1,37 +1,49 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
-$errors = [];
-$name = '';
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    csrf_check();
-    $name = trim($_POST['name'] ?? '');
+declare(strict_types=1);
 
-    if ($name === '') {
-        $errors['name'] = 'Назва категорії є обов’язковою.';
-    } elseif (mb_strlen($name) > 255) {
-        $errors['name'] = 'Максимальна довжина — 255 символів.';
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+$errors = [];
+$old = ['name' => ''];
+
+if (is_post()) {
+    csrf_check();
+    $old['name'] = post_str('name');
+
+    if ($old['name'] === '') {
+        $errors['name'] = 'Введіть назву категорії.';
+    } elseif (mb_strlen($old['name']) > 255) {
+        $errors['name'] = 'Максимальна довжина - 255 символів.';
     }
 
     if (!$errors) {
         $stmt = db()->prepare('INSERT INTO categories (name) VALUES (:name)');
-        $stmt->execute([':name' => $name]);
-        flash('ok', 'Категорію додано.');
-        redirect('index.php');
+        $stmt->execute([':name' => $old['name']]);
+        flash('success', 'Категорію додано.');
+        redirect('/categories/');
     }
 }
-$pageTitle = 'Додати категорію';
-require_once __DIR__ . '/../../src/header.php';
+
+$pageTitle = 'Нова категорія';
+require __DIR__ . '/../../src/header.php';
 ?>
-<h1 class="h3 mb-3">Додати категорію</h1>
-<form method="post" class="bg-white p-4 rounded shadow-sm" style="max-width:500px">
-    <?= csrf_field() ?>
-    <div class="mb-3">
-        <label class="form-label">Назва категорії *</label>
-        <input type="text" name="name" class="form-control <?= isset($errors['name']) ? 'is-invalid' : '' ?>" value="<?= h($name) ?>">
-        <?php if (isset($errors['name'])): ?><div class="invalid-feedback"><?= h($errors['name']) ?></div><?php endif; ?>
+<h1 class="h3 mb-3">Нова категорія</h1>
+
+<div class="card shadow-sm" style="max-width: 560px;">
+    <div class="card-body">
+        <form method="post" action="/categories/create.php" novalidate>
+            <?= csrf_field() ?>
+            <div class="mb-3">
+                <label for="name" class="form-label">Назва</label>
+                <input type="text" id="name" name="name" class="form-control<?= error_cls($errors, 'name') ?>" value="<?= h($old['name']) ?>" maxlength="255" autofocus>
+                <?= error_msg($errors, 'name') ?>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a href="/categories/" class="btn btn-outline-secondary">Скасувати</a>
+            </div>
+        </form>
     </div>
-    <button type="submit" class="btn btn-primary">Зберегти</button>
-    <a href="index.php" class="btn btn-secondary">Скасувати</a>
-</form>
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+</div>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

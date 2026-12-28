@@ -1,24 +1,36 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
 
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    redirect('/customers/index.php');
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+if (!is_post()) {
+    redirect('/customers/');
 }
 
 csrf_check();
-$id = (int)($_POST['id'] ?? 0);
+
+$id = post_int('id');
+if ($id === null || $id <= 0) {
+    flash('danger', 'Некоректний ідентифікатор клієнта.');
+    redirect('/customers/');
+}
 
 try {
     $stmt = db()->prepare('DELETE FROM customers WHERE customer_id = :id');
     $stmt->execute([':id' => $id]);
-    flash('success', 'Клієнта видалено.');
-} catch (PDOException $e) {
-    if ($e->getCode() === '23000') {
-        flash('error', 'Неможливо видалити клієнта, оскільки у нього є оформлені замовлення.');
+    if ($stmt->rowCount() === 0) {
+        flash('warning', 'Клієнта не знайдено.');
     } else {
-        flash('error', 'Помилка бази даних під час видалення клієнта.');
+        flash('success', 'Клієнта видалено.');
+    }
+} catch (PDOException $e) {
+    if (db_error_code($e) === 1451) {
+        flash('danger', 'Неможливо видалити клієнта: у нього є замовлення.');
+    } else {
+        error_log('Customer delete error: ' . $e->getMessage());
+        flash('danger', 'Помилка під час видалення клієнта.');
     }
 }
 
-redirect('/customers/index.php');
+redirect('/customers/');

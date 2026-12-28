@@ -1,162 +1,162 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-$pageTitle = 'Замовлення — TechShop';
-require_once __DIR__ . '/../../src/header.php';
+declare(strict_types=1);
 
-$pdo = db();
+require_once __DIR__ . '/../../src/auth.php';
+require_login();
+
 $statuses = ['нове', 'в обробці', 'відправлено', 'виконано', 'скасовано'];
-$q = trim($_GET['q'] ?? '');
-$statusFilter = trim($_GET['status'] ?? '');
-$page = max(1, (int)($_GET['page'] ?? 1));
-$perPage = 10;
-$offset = ($page - 1) * $perPage;
+$statusBadge = static fn (string $s): string => match ($s) {
+    'нове' => 'bg-primary',
+    'в обробці' => 'bg-info text-dark',
+    'відправлено' => 'bg-warning text-dark',
+    'виконано' => 'bg-success',
+    'скасовано' => 'bg-secondary',
+    default => 'bg-light text-dark',
+};
 
-$conditions = [];
+$statusFilter = get_str('status');
+if (!in_array($statusFilter, $statuses, true)) {
+    $statusFilter = '';
+}
+$q = get_str('q');
+
+$where = [];
 $params = [];
 
-if ($q !== '') {
-    $conditions[] = '(c.full_name LIKE :q1 OR CAST(o.order_id AS CHAR) = :q2)';
-    $params[':q1'] = '%' . $q . '%';
-    $params[':q2'] = $q;
-}
-if (in_array($statusFilter, $statuses, true)) {
-    $conditions[] = 'o.status = :status';
+if ($statusFilter !== '') {
+    $where[] = 'o.status = :status';
     $params[':status'] = $statusFilter;
 }
 
-$where = $conditions ? 'WHERE ' . implode(' AND ', $conditions) : '';
-
-$countStmt = $pdo->prepare("
-    SELECT COUNT(*)
-    FROM orders o
-    JOIN customers c ON c.customer_id = o.customer_id
-    $where
-");
-$countStmt->execute($params);
-$total = (int)$countStmt->fetchColumn();
-$totalPages = max(1, (int)ceil($total / $perPage));
-
-$sql = "
-    SELECT
-        o.order_id,
-        o.customer_id,
-        o.order_date,
-        o.status,
-        c.full_name AS customer_name,
-        c.email AS customer_email,
-        COUNT(oi.product_id) AS items_count,
-        COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS total_amount
-    FROM orders o
-    JOIN customers c ON c.customer_id = o.customer_id
-    LEFT JOIN order_items oi ON oi.order_id = o.order_id
-    $where
-    GROUP BY o.order_id, o.customer_id, o.order_date, o.status, c.full_name, c.email
-    ORDER BY o.order_id DESC
-    LIMIT :limit OFFSET :offset
-";
-$stmt = $pdo->prepare($sql);
-foreach ($params as $key => $val) {
-    $stmt->bindValue($key, $val, PDO::PARAM_STR);
+if ($q !== '') {
+    $like = '%' . str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $q) . '%';
+    if (preg_match('/^#?(\d+)$/', $q, $m) === 1) {
+        $where[] = "(o.order_id = :oid OR c.full_name LIKE :q1 ESCAPE '!' OR c.email LIKE :q2 ESCAPE '!')";
+        $params[':oid'] = (int) $m[1];
+        $params[':q1'] = $like;
+        $params[':q2'] = $like;
+    } else {
+        $where[] = "(c.full_name LIKE :q1 ESCAPE '!' OR c.email LIKE :q2 ESCAPE '!')";
+        $params[':q1'] = $like;
+        $params[':q2'] = $like;
+    }
 }
-$stmt->bindValue(':limit', $perPage, PDO::PARAM_INT);
-$stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+
+$whereSql = $where ? 'WHERE ' . implode(' AND ', $where) : '';
+
+$stmt = db()->prepare(
+    "SELECT o.order_id, o.customer_id, c.full_name AS customer_name, o.order_date, o.status,
+            COUNT(oi.product_id) AS items_count,
+            COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS total_sum
+     FROM orders o
+     JOIN customers c ON c.customer_id = o.customer_id
+     LEFT JOIN order_items oi ON oi.order_id = o.order_id
+     {$whereSql}
+     GROUP BY o.order_id, o.customer_id, c.full_name, o.order_date, o.status
+     ORDER BY o.order_id DESC"
+);
+foreach ($params as $key => $val) {
+    $stmt->bindValue($key, $val, is_int($val) ? PDO::PARAM_INT : PDO::PARAM_STR);
+}
 $stmt->execute();
 $orders = $stmt->fetchAll();
 
-$badgeMap = [
-    'нове'        => 'primary',
-    'в обробці'   => 'warning text-dark',
-    'відправлено' => 'info text-dark',
-    'виконано'    => 'success',
-    'скасовано'   => 'danger',
-];
+$pageTitle = 'Замовлення';
+require __DIR__ . '/../../src/header.php';
 ?>
-
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <h1 class="h3 mb-0">Замовлення (<?= $total ?>)</h1>
-    <a href="/orders/create.php" class="btn btn-primary">+ Оформити замовлення</a>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <h1 class="h3 mb-0">Замовлення</h1>
+    <?php if (is_admin()): ?>
+        <a href="/orders/create.php" class="btn btn-primary btn-sm">+ Оформити замовлення</a>
+    <?php endif; ?>
 </div>
 
-<form method="get" class="row g-2 mb-3">
-    <div class="col-md-5">
-        <input type="text" name="q" class="form-control" placeholder="Номер замовлення або ПІБ клієнта..." value="<?= h($q) ?>">
+<form method="get" action="/orders/" class="row g-2 mb-3">
+    <div class="col-md-4">
+        <input type="text" name="q" class="form-control form-control-sm" placeholder="Пошук за #ID, ім’ям або email клієнта" value="<?= h($q) ?>">
     </div>
     <div class="col-md-3">
-        <select name="status" class="form-select">
+        <select name="status" class="form-select form-select-sm">
             <option value="">Усі статуси</option>
             <?php foreach ($statuses as $st): ?>
-                <option value="<?= h($st) ?>" <?= $statusFilter === $st ? 'selected' : '' ?>><?= h($st) ?></option>
+                <option value="<?= h($st) ?>"<?= $statusFilter === $st ? ' selected' : '' ?>><?= h($st) ?></option>
             <?php endforeach; ?>
         </select>
     </div>
-    <div class="col-auto">
-        <button type="submit" class="btn btn-outline-secondary">Фільтрувати</button>
-        <?php if ($q !== '' || $statusFilter !== ''): ?>
-            <a href="/orders/index.php" class="btn btn-outline-danger">Скинути</a>
-        <?php endif; ?>
+    <div class="col-md-auto d-flex gap-2">
+        <button type="submit" class="btn btn-outline-primary btn-sm">Фільтрувати</button>
+        <a href="/orders/" class="btn btn-outline-secondary btn-sm">Скинути</a>
     </div>
 </form>
 
-<div class="card shadow-sm">
-    <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0">
-            <thead class="table-light">
-                <tr>
-                    <th>№</th>
-                    <th>Клієнт</th>
-                    <th>Дата</th>
-                    <th>Статус</th>
-                    <th>Позицій</th>
-                    <th>Сума</th>
-                    <th class="text-end">Дії</th>
-                </tr>
-            </thead>
-            <tbody>
-            <?php if (!$orders): ?>
-                <tr><td colspan="7" class="text-center text-muted py-4">Замовлень не знайдено.</td></tr>
-            <?php else: ?>
-                <?php foreach ($orders as $o): ?>
-                    <tr>
-                        <td class="fw-bold">#<?= (int)$o['order_id'] ?></td>
-                        <td>
-                            <?= h($o['customer_name']) ?><br>
-                            <small class="text-muted"><?= h($o['customer_email']) ?></small>
-                        </td>
-                        <td><?= h($o['order_date']) ?></td>
-                        <td>
-                            <span class="badge bg-<?= $badgeMap[$o['status']] ?? 'secondary' ?>">
-                                <?= h($o['status']) ?>
-                            </span>
-                        </td>
-                        <td><?= (int)$o['items_count'] ?></td>
-                        <td class="fw-semibold"><?= number_format((float)$o['total_amount'], 2, '.', ' ') ?> грн</td>
-                        <td class="text-end">
-                            <a href="/order_items/index.php?order_id=<?= (int)$o['order_id'] ?>" class="btn btn-sm btn-outline-dark">Склад</a>
-                            <a href="/orders/edit.php?id=<?= (int)$o['order_id'] ?>" class="btn btn-sm btn-outline-primary">Редагувати</a>
-                            <form method="post" action="/orders/delete.php" class="d-inline" onsubmit="return confirm('Видалити замовлення #<?= (int)$o['order_id'] ?>?');">
-                                <?= csrf_field() ?>
-                                <input type="hidden" name="id" value="<?= (int)$o['order_id'] ?>">
-                                <button type="submit" class="btn btn-sm btn-outline-danger">Видалити</button>
-                            </form>
-                        </td>
-                    </tr>
-                <?php endforeach; ?>
-            <?php endif; ?>
-            </tbody>
-        </table>
-    </div>
+<div class="table-responsive bg-white border rounded shadow-sm">
+    <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+            <tr>
+                <th style="width: 75px;">ID</th>
+                <th>Клієнт</th>
+                <th style="width: 165px;">Дата</th>
+                <th style="width: 130px;">Статус</th>
+                <th class="text-end" style="width: 90px;">Позицій</th>
+                <th class="text-end" style="width: 145px;">Сума</th>
+                <th class="text-end" style="width: <?= is_admin() ? '280px' : '105px' ?>;">Дії</th>
+            </tr>
+        </thead>
+        <tbody>
+        <?php if (!$orders): ?>
+            <tr>
+                <td colspan="7" class="text-center text-muted py-4">Замовлень не знайдено.</td>
+            </tr>
+        <?php endif; ?>
+        <?php foreach ($orders as $o): ?>
+            <tr>
+                <td>#<?= (int) $o['order_id'] ?></td>
+                <td><?= h($o['customer_name']) ?></td>
+                <td class="text-nowrap small"><?= h(date('d.m.Y H:i', strtotime((string) $o['order_date']))) ?></td>
+                <td>
+                    <span class="badge <?= $statusBadge((string) $o['status']) ?>"><?= h($o['status']) ?></span>
+                </td>
+                <td class="text-end"><?= (int) $o['items_count'] ?></td>
+                <td class="text-end text-nowrap"><?= number_format((float) $o['total_sum'], 2, '.', ' ') ?> грн</td>
+                <td class="text-end text-nowrap">
+                    <a href="/order_items/?order_id=<?= (int) $o['order_id'] ?>" class="btn btn-outline-primary btn-sm">Позиції</a>
+                    <?php if (is_admin()): ?>
+                        <a href="/orders/edit.php?id=<?= (int) $o['order_id'] ?>" class="btn btn-outline-secondary btn-sm">Редагувати</a>
+                        <button type="button" class="btn btn-outline-danger btn-sm" data-bs-toggle="modal" data-bs-target="#delOrd<?= (int) $o['order_id'] ?>">Видалити</button>
+                    <?php endif; ?>
+                </td>
+            </tr>
+        <?php endforeach; ?>
+        </tbody>
+    </table>
 </div>
 
-<?php if ($totalPages > 1): ?>
-    <nav class="mt-3">
-        <ul class="pagination">
-            <?php for ($p = 1; $p <= $totalPages; $p++): ?>
-                <li class="page-item <?= $p === $page ? 'active' : '' ?>">
-                    <a class="page-link" href="?page=<?= $p ?>&q=<?= urlencode($q) ?>&status=<?= urlencode($statusFilter) ?>"><?= $p ?></a>
-                </li>
-            <?php endfor; ?>
-        </ul>
-    </nav>
+<?php if (is_admin()): ?>
+    <?php foreach ($orders as $o): ?>
+        <div class="modal fade" id="delOrd<?= (int) $o['order_id'] ?>" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog modal-dialog-centered">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h2 class="modal-title fs-5">Видалити замовлення?</h2>
+                        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Закрити"></button>
+                    </div>
+                    <div class="modal-body">
+                        Видалити замовлення <strong>#<?= (int) $o['order_id'] ?></strong> (<?= h($o['customer_name']) ?>) разом з усіма його позиціями?
+                        <?php if ($o['status'] !== 'скасовано'): ?>
+                            <div class="text-muted small mt-2">Товари з позицій повернуться на склад.</div>
+                        <?php endif; ?>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Скасувати</button>
+                        <form method="post" action="/orders/delete.php" class="m-0">
+                            <?= csrf_field() ?>
+                            <input type="hidden" name="id" value="<?= (int) $o['order_id'] ?>">
+                            <button type="submit" class="btn btn-danger btn-sm">Видалити</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+    <?php endforeach; ?>
 <?php endif; ?>
-
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

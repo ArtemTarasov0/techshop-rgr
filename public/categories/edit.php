@@ -1,51 +1,64 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
 
-$id = (int)($_GET['id'] ?? 0);
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+$id = get_int('id');
 $stmt = db()->prepare('SELECT category_id, name FROM categories WHERE category_id = :id');
 $stmt->execute([':id' => $id]);
-$category = $stmt->fetch();
+$row = $stmt->fetch();
 
-if (!$category) {
+if (!$row) {
     http_response_code(404);
-    $pageTitle = '404 — Не знайдено';
-    require_once __DIR__ . '/../../src/header.php';
-    echo '<div class="alert alert-danger">Категорію не знайдено (404).</div>';
-    require_once __DIR__ . '/../../src/footer.php';
+    $pageTitle = 'Не знайдено';
+    require __DIR__ . '/../../src/header.php';
+    echo '<div class="alert alert-warning">Категорію не знайдено.</div>';
+    echo '<a href="/categories/" class="btn btn-secondary btn-sm">До списку категорій</a>';
+    require __DIR__ . '/../../src/footer.php';
     exit;
 }
 
 $errors = [];
-$name = $category['name'];
+$old = ['name' => (string) $row['name']];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (is_post()) {
     csrf_check();
-    $name = trim($_POST['name'] ?? '');
-    if ($name === '') {
-        $errors['name'] = 'Назва категорії є обов’язковою.';
-    } elseif (mb_strlen($name) > 255) {
-        $errors['name'] = 'Максимальна довжина — 255 символів.';
+    $old['name'] = post_str('name');
+
+    if ($old['name'] === '') {
+        $errors['name'] = 'Введіть назву категорії.';
+    } elseif (mb_strlen($old['name']) > 255) {
+        $errors['name'] = 'Максимальна довжина - 255 символів.';
     }
+
     if (!$errors) {
-        $stmt = db()->prepare('UPDATE categories SET name = :name WHERE category_id = :id');
-        $stmt->execute([':name' => $name, ':id' => $id]);
-        flash('ok', 'Категорію оновлено.');
-        redirect('index.php');
+        $upd = db()->prepare('UPDATE categories SET name = :name WHERE category_id = :id');
+        $upd->execute([':name' => $old['name'], ':id' => $id]);
+        flash('success', 'Зміни збережено.');
+        redirect('/categories/');
     }
 }
-$pageTitle = 'Редагувати категорію';
-require_once __DIR__ . '/../../src/header.php';
+
+$pageTitle = 'Редагування категорії';
+require __DIR__ . '/../../src/header.php';
 ?>
-<h1 class="h3 mb-3">Редагувати категорію #<?= $id ?></h1>
-<form method="post" class="bg-white p-4 rounded shadow-sm" style="max-width:500px">
-    <?= csrf_field() ?>
-    <div class="mb-3">
-        <label class="form-label">Назва категорії *</label>
-        <input type="text" name="name" class="form-control <?= isset($errors['name']) ? 'is-invalid' : '' ?>" value="<?= h($name) ?>">
-        <?php if (isset($errors['name'])): ?><div class="invalid-feedback"><?= h($errors['name']) ?></div><?php endif; ?>
+<h1 class="h3 mb-3">Редагування категорії #<?= $id ?></h1>
+
+<div class="card shadow-sm" style="max-width: 560px;">
+    <div class="card-body">
+        <form method="post" action="/categories/edit.php?id=<?= $id ?>" novalidate>
+            <?= csrf_field() ?>
+            <div class="mb-3">
+                <label for="name" class="form-label">Назва</label>
+                <input type="text" id="name" name="name" class="form-control<?= error_cls($errors, 'name') ?>" value="<?= h($old['name']) ?>" maxlength="255" autofocus>
+                <?= error_msg($errors, 'name') ?>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a href="/categories/" class="btn btn-outline-secondary">Скасувати</a>
+            </div>
+        </form>
     </div>
-    <button type="submit" class="btn btn-primary">Оновити</button>
-    <a href="index.php" class="btn btn-secondary">Скасувати</a>
-</form>
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+</div>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

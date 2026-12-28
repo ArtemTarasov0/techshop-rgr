@@ -1,87 +1,100 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
 
 $errors = [];
-$fullName = '';
-$email = '';
-$phone = '';
+$old = [
+    'full_name' => '',
+    'email' => '',
+    'phone' => '',
+];
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if (is_post()) {
     csrf_check();
+    $old['full_name'] = post_str('full_name');
+    $old['email'] = post_str('email');
+    $old['phone'] = post_str('phone');
 
-    $fullName = trim($_POST['full_name'] ?? '');
-    $email = trim($_POST['email'] ?? '');
-    $phone = trim($_POST['phone'] ?? '');
+    if (mb_strlen($old['full_name']) < 2 || mb_strlen($old['full_name']) > 255) {
+        $errors['full_name'] = 'Введіть ім’я та прізвище (від 2 до 255 символів).';
+    }
+    if (!v_email($old['email'])) {
+        $errors['email'] = 'Введіть коректний email.';
+    }
+    if ($old['phone'] !== '' && preg_match('/^[0-9+\-\s()]{5,50}$/', $old['phone']) !== 1) {
+        $errors['phone'] = 'Дозволені цифри, +, -, пробіли та дужки (від 5 до 50 символів).';
+    }
 
-    if ($fullName === '' || mb_strlen($fullName) > 255) {
-        $errors[] = 'Вкажіть коректне ПІБ клієнта (від 1 до 255 символів).';
-    }
-    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 254) {
-        $errors[] = 'Вкажіть коректну електронну адресу (email).';
-    }
-    if (mb_strlen($phone) > 50) {
-        $errors[] = 'Номер телефону не може перевищувати 50 символів.';
+    if (!$errors) {
+        $chk = db()->prepare('SELECT customer_id FROM customers WHERE email = :email LIMIT 1');
+        $chk->execute([':email' => $old['email']]);
+        if ($chk->fetch()) {
+            $errors['email'] = 'Клієнт із таким email уже існує.';
+        }
     }
 
     if (!$errors) {
         try {
-            $stmt = db()->prepare('INSERT INTO customers (full_name, email, phone) VALUES (:full_name, :email, :phone)');
+            $stmt = db()->prepare(
+                'INSERT INTO customers (full_name, email, phone)
+                 VALUES (:full_name, :email, :phone)'
+            );
             $stmt->execute([
-                ':full_name' => $fullName,
-                ':email'     => $email,
-                ':phone'     => $phone !== '' ? $phone : null,
+                ':full_name' => $old['full_name'],
+                ':email' => $old['email'],
+                ':phone' => $old['phone'] === '' ? null : $old['phone'],
             ]);
-            flash('success', 'Клієнта успішно додано.');
-            redirect('/customers/index.php');
+            flash('success', 'Клієнта додано.');
+            redirect('/customers/');
         } catch (PDOException $e) {
-            if ($e->getCode() === '23000') {
-                $errors[] = 'Клієнт із такою електронною адресою вже існує.';
+            if (db_error_code($e) === 1062) {
+                $errors['email'] = 'Клієнт із таким email уже існує.';
             } else {
-                $errors[] = 'Помилка бази даних під час збереження клієнта.';
+                error_log('Customer create error: ' . $e->getMessage());
+                $errors['form'] = 'Не вдалося додати клієнта.';
             }
         }
     }
 }
 
-$pageTitle = 'Новий клієнт — TechShop';
-require_once __DIR__ . '/../../src/header.php';
+$pageTitle = 'Новий клієнт';
+require __DIR__ . '/../../src/header.php';
 ?>
+<h1 class="h3 mb-3">Новий клієнт</h1>
 
-<h1 class="h3 mb-3">Додати клієнта</h1>
+<div class="card shadow-sm" style="max-width: 600px;">
+    <div class="card-body">
+        <?php if (isset($errors['form'])): ?>
+            <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>
+        <?php endif; ?>
 
-<?php if ($errors): ?>
-    <div class="alert alert-danger">
-        <ul class="mb-0">
-            <?php foreach ($errors as $err): ?>
-                <li><?= h($err) ?></li>
-            <?php endforeach; ?>
-        </ul>
+        <form method="post" action="/customers/create.php" novalidate>
+            <?= csrf_field() ?>
+            <div class="mb-3">
+                <label for="full_name" class="form-label">Ім’я та прізвище</label>
+                <input type="text" id="full_name" name="full_name" class="form-control<?= error_cls($errors, 'full_name') ?>" value="<?= h($old['full_name']) ?>" maxlength="255" autofocus>
+                <?= error_msg($errors, 'full_name') ?>
+            </div>
+
+            <div class="mb-3">
+                <label for="email" class="form-label">Email</label>
+                <input type="email" id="email" name="email" class="form-control<?= error_cls($errors, 'email') ?>" value="<?= h($old['email']) ?>" maxlength="254">
+                <?= error_msg($errors, 'email') ?>
+            </div>
+
+            <div class="mb-3">
+                <label for="phone" class="form-label">Телефон (необов’язково)</label>
+                <input type="text" id="phone" name="phone" class="form-control<?= error_cls($errors, 'phone') ?>" value="<?= h($old['phone']) ?>" maxlength="50" placeholder="+380...">
+                <?= error_msg($errors, 'phone') ?>
+            </div>
+
+            <div class="d-flex gap-2">
+                <button type="submit" class="btn btn-primary">Зберегти</button>
+                <a href="/customers/" class="btn btn-outline-secondary">Скасувати</a>
+            </div>
+        </form>
     </div>
-<?php endif; ?>
-
-<form method="post" class="card card-body shadow-sm" style="max-width: 600px;">
-    <?= csrf_field() ?>
-
-    <div class="mb-3">
-        <label class="form-label">ПІБ *</label>
-        <input type="text" name="full_name" class="form-control" required maxlength="255" value="<?= h($fullName) ?>">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Email *</label>
-        <input type="email" name="email" class="form-control" required maxlength="254" value="<?= h($email) ?>">
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Телефон</label>
-        <input type="text" name="phone" class="form-control" maxlength="50" placeholder="+380..." value="<?= h($phone) ?>">
-    </div>
-
-    <div class="d-flex gap-2">
-        <button type="submit" class="btn btn-primary">Зберегти</button>
-        <a href="/customers/index.php" class="btn btn-outline-secondary">Скасувати</a>
-    </div>
-</form>
-
-<?php require_once __DIR__ . '/../../src/footer.php'; ?>
+</div>
+<?php require __DIR__ . '/../../src/footer.php'; ?>

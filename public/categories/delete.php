@@ -1,21 +1,36 @@
 <?php
-require_once __DIR__ . '/../../src/db.php';
-require_once __DIR__ . '/../../src/helpers.php';
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
-    http_response_code(405);
-    exit('Метод не дозволено.');
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../src/auth.php';
+require_admin();
+
+if (!is_post()) {
+    redirect('/categories/');
 }
+
 csrf_check();
-$id = (int)($_POST['id'] ?? 0);
+
+$id = post_int('id');
+if ($id === null || $id <= 0) {
+    flash('danger', 'Некоректний ідентифікатор категорії.');
+    redirect('/categories/');
+}
+
 try {
     $stmt = db()->prepare('DELETE FROM categories WHERE category_id = :id');
     $stmt->execute([':id' => $id]);
-    flash('ok', 'Категорію видалено.');
-} catch (PDOException $e) {
-    if (($e->errorInfo[1] ?? 0) === 1451) {
-        flash('error', 'Неможливо видалити категорію, оскільки до неї прив’язані товари (помилка 1451).');
+    if ($stmt->rowCount() === 0) {
+        flash('warning', 'Категорію не знайдено.');
     } else {
-        flash('error', 'Помилка бази даних: ' . $e->getMessage());
+        flash('success', 'Категорію видалено.');
+    }
+} catch (PDOException $e) {
+    if (db_error_code($e) === 1451) {
+        flash('danger', 'Неможливо видалити категорію: до неї прив’язані товари.');
+    } else {
+        error_log('Category delete error: ' . $e->getMessage());
+        flash('danger', 'Помилка під час видалення категорії.');
     }
 }
-redirect('index.php');
+
+redirect('/categories/');
