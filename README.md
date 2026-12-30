@@ -68,7 +68,7 @@
 & "C:\Program Files\Git\bin\bash.exe" scripts/verify_backup.sh
 ```
 
-Для автозапуску підійде Task Scheduler у Windows (програма `C:\Program Files\Git\bin\bash.exe`, аргументи `scripts/backup.sh`, Start in - папка проєкту) або `cron` у Linux/WSL.
+Для запуску за розкладом `scripts/backup.sh` можна додати в Task Scheduler (Windows) або `cron` (Linux/WSL).
 
 ## Скріншоти
 
