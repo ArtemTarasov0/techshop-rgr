@@ -54,7 +54,7 @@ erDiagram
     orders {
         int order_id PK
         int customer_id FK
-        datetime order_date
+        timestamp order_date
         varchar status
     }
     order_items {
@@ -70,7 +70,7 @@ erDiagram
         varchar email UK
         varchar password_hash
         varchar role
-        datetime created_at
+        timestamp created_at
     }
 ```
 
