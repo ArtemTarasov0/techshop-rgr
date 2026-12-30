@@ -5,3 +5,7 @@ Thumbs.db
 .idea/
 *.log
 backups/*
+backups/*.sql
+backups/*.sql.gz
+backups/*.sha256
+backups/*.log
