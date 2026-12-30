@@ -75,7 +75,7 @@
 Обмеження прав `techshop_app` (помилка 1142):
 ![Обмеження прав](docs/images/01-grants-1142.png)
 
-Вхід і реєстрація:
+Реєстрація:
 ![Вхід і реєстрація](docs/images/02-login-register.png)
 
 Режим `viewer`:
