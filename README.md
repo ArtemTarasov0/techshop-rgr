@@ -1,51 +1,110 @@
-# Лабораторна № 4. CRUD-система «Магазин електроніки» (TechShop)
+# TechShop - вебзастосунок інтернет-магазину електроніки
 
-Автор: Тарасов Артем, група КІ-251
+Розрахунково-графічна робота (РГР) з дисципліни «Організація баз даних».  
+Виконав: **Артьом Тарасов**, група **КІ-251**.
 
-## Опис
+## Технології
 
-Вебзастосунок на PHP 8.3 (PDO) + MySQL 8.4 для керування товарами, категоріями, клієнтами та замовленнями магазину електроніки.
+- **Backend:** PHP 8.3 (процедурний стиль, PDO)
+- **СУБД:** MySQL 8.4
+- **Інтерфейс:** Bootstrap 5.3.3
+- **Середовище:** Docker, Docker Compose
+- **Автоматизація:** Bash-скрипти (`mysqldump`, `gzip`, `sha256sum`)
 
-## Запуск
+## Що реалізовано
 
-```bash
-cp .env.example .env
-docker compose up -d --build
-# відкрити у браузері http://localhost:8080/
-```
+- **CRUD-модулі** (`categories`, `products`, `customers`, `orders`, `order_items`) із серверною валідацією, контролем складських залишків у транзакціях та забороною видалення останньої позиції в замовленні.
+- **Автентифікація і ролі:** реєстрація та вхід; роль `admin` має повний доступ до редагування, `viewer` працює в режимі лише для читання.
+- **Безпека:** підготовлені запити PDO (захист від SQL-ін'єкцій), екранування виводу (XSS), CSRF-токени, сувора політика CSP без інлайн-стилів (прогрес-бари на сторінці звітів побудовані через SVG) та окремий користувач БД `techshop_app` із мінімально необхідними привілеями.
+- **Звіти й аналітика** (`public/reports/`): фільтр за періодом і категорією, 4 підсумкові показники (без скасованих замовлень), 6 аналітичних таблиць (виручка за категоріями, топ-10 товарів, топ-10 клієнтів, замовлення за статусами, помісячна динаміка продажів, товари з малим залишком до 10 шт. включно).
+- **Експорт у CSV** (`public/reports/export.php`): вивантаження будь-якого звіту у UTF-8 з BOM і роздільником `;` для Excel, із захистом від formula injection.
+- **Резервне копіювання і перевірка відновлення** (`scripts/`):
+  - `backup.sh` - знімає консистентний дамп (`--single-transaction --routines --triggers --events --set-gtid-purged=OFF`), стискає у `.sql.gz`, перевіряє цілісність `gzip -t`, записує контрольну суму `SHA-256`, веде `backup.log` і видаляє файли, старші за 14 днів;
+  - `verify_backup.sh` - перевіряє `SHA-256` і `gzip`, відновлює дамп у тимчасову БД `techshop_verify`, звіряє `COUNT(*)` по всіх таблицях із робочою БД та завжди видаляє тимчасову БД після завершення.
 
 ## Структура проєкту
 
 ```text
-lab4-crud/
-├── db/init/               # SQL-скрипти ініціалізації БД (01_schema.sql, 02_data.sql)
-├── public/                # публічна директорія вебсервера
-│   ├── categories/        # CRUD для категорій
-│   ├── products/          # CRUD для товарів
-│   ├── customers/         # CRUD для клієнтів
-│   ├── orders/            # CRUD для замовлень
-│   ├── order_items/       # CRUD для позицій замовлень
-│   └── index.php          # головна сторінка
-├── src/                   # спільні модулі (db.php, helpers.php, header.php, footer.php)
-├── .env.example           # шаблон налаштувань підключення до БД
-├── docker-compose.yml     # сервіси web (PHP + Apache) та db (MySQL 8.4)
-└── Dockerfile             # збірка PHP-образу з розширенням pdo_mysql
+techshop-rgr/
+├── public/
+│   ├── categories/
+│   ├── customers/
+│   ├── order_items/
+│   ├── orders/
+│   ├── products/
+│   └── reports/
+│       ├── index.php
+│       └── export.php
+├── src/
+├── scripts/
+│   ├── backup.sh
+│   └── verify_backup.sh
+├── docs/images/
+├── backups/            # створюється скриптами, ігнорується Git
+├── docker-compose.yml
+├── .gitattributes
+├── .gitignore
+└── README.md
 ```
 
-## Схема бази даних
+## База даних
 
-База даних `techshop` складається з 5 пов'язаних таблиць (повний SQL-скрипт у `db/init/01_schema.sql`):
+Початковий стан таблиць після перевірки відновлення:
 
-- `categories (category_id, name)` – категорії товарів.
-- `products (product_id, category_id, name, price, stock_quantity)` – товари; зовнішній ключ `category_id` посилається на `categories` (`ON DELETE RESTRICT`).
-- `customers (customer_id, full_name, email, phone)` – клієнти магазину з унікальним полем `email`.
-- `orders (order_id, customer_id, order_date, status)` – замовлення клієнтів; зовнішній ключ `customer_id` посилається на `customers` (`ON DELETE RESTRICT`).
-- `order_items (order_id, product_id, quantity, unit_price)` – склад замовлень зі складеним первинним ключем `(order_id, product_id)`; зв'язок із `orders` має `ON DELETE CASCADE`, із `products` – `ON DELETE RESTRICT`.
+| Таблиця | Кількість записів |
+| --- | ---: |
+| `categories` | 10 |
+| `products` | 12 |
+| `customers` | 10 |
+| `orders` | 10 |
+| `order_items` | 11 |
+| `users` | 2 |
 
-## Реалізовано
+## Запуск проєкту
 
-- [x] Повний CRUD для всіх 5 таблиць (`categories`, `products`, `customers`, `orders`, `order_items`)
-- [x] Пошук, фільтрація за статусом/замовленням та посторінкове виведення списків
-- [x] Підготовлені запити PDO (`prepare` / `execute`), захист від XSS (`htmlspecialchars`) та CSRF-перевірка на POST-формах
-- [x] Транзакції при створенні, зміні статусу та видаленні замовлень із автоматичним списанням і поверненням залишків товару (`stock_quantity`)
-- [x] Обробка порушень цілісності зовнішніх ключів (`SQLSTATE 23000`) із виведенням повідомлень користувачу
+1. Переконайтеся, що налаштований файл `.env` і запущений Docker Desktop.
+2. У корені проєкту запустіть контейнери:
+   ```powershell
+   docker compose up -d
+   docker compose ps
+   ```
+3. Відкрийте в браузері `http://localhost:8080`.
+4. Щоб зупинити роботу без видалення даних БД:
+   ```powershell
+   docker compose stop
+   ```
+   *(Не використовуйте `docker compose down -v`, якщо потрібно зберегти volume із базою.)*
+
+## Резервне копіювання
+
+Ручний запуск із PowerShell через Git Bash:
+
+```powershell
+& "C:\Program Files\Git\bin\bash.exe" scripts/backup.sh
+& "C:\Program Files\Git\bin\bash.exe" scripts/verify_backup.sh
+```
+
+Для автоматичного запуску за розкладом:
+
+- **Windows (Планувальник завдань / Task Scheduler):** щоденна задача, програма `C:\Program Files\Git\bin\bash.exe`, аргументи `scripts/backup.sh`, робоча папка (Start in) - шлях до `techshop-rgr`.
+- **Linux / WSL (`cron`):**
+  ```cron
+  0 3 * * * cd /path/to/techshop-rgr && /usr/bin/bash scripts/backup.sh
+  ```
+
+## Скріншоти
+
+### Обмеження прав користувача БД (помилка 1142)
+![Обмеження прав користувача БД](docs/images/01-grants-1142.png)
+
+### Вхід і реєстрація
+![Вхід і реєстрація](docs/images/02-login-register.png)
+
+### Режим перегляду (`viewer`)
+![Режим перегляду](docs/images/03-viewer-mode.png)
+
+### Звіти й аналітика (фільтр `10.12.2026 - 31.12.2026`)
+![Звіти й аналітика](docs/images/04-reports.png)
+
+### Створення та перевірка резервної копії
+![Перевірка резервної копії](docs/images/05-backup-verify.png)
