@@ -119,7 +119,7 @@ require __DIR__ . '/../../src/header.php';
     <div class="alert alert-warning">Спочатку додайте товар у розділі <a href="/products/create.php">Товари</a>.</div>
 <?php endif; ?>
 
-<div class="card shadow-sm" style="max-width: 680px;">
+<div class="card shadow-sm card-form">
     <div class="card-body">
         <?php if (isset($errors['form'])): ?>
             <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>
@@ -171,7 +171,7 @@ require __DIR__ . '/../../src/header.php';
                 <?= error_msg($errors, 'product_id') ?>
             </div>
 
-            <div class="mb-3" style="max-width: 220px;">
+            <div class="mb-3 input-qty">
                 <label for="quantity" class="form-label">Кількість</label>
                 <input type="number" min="1" step="1" id="quantity" name="quantity" class="form-control<?= error_cls($errors, 'quantity') ?>" value="<?= h($old['quantity']) ?>">
                 <?= error_msg($errors, 'quantity') ?>

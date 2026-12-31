@@ -131,7 +131,7 @@ require __DIR__ . '/../../src/header.php';
 ?>
 <h1 class="h3 mb-3">Редагування позиції замовлення #<?= $orderId ?></h1>
 
-<div class="card shadow-sm" style="max-width: 600px;">
+<div class="card shadow-sm card-form">
     <div class="card-body">
         <?php if (isset($errors['form'])): ?>
             <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>

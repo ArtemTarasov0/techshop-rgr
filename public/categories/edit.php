@@ -45,7 +45,7 @@ require __DIR__ . '/../../src/header.php';
 ?>
 <h1 class="h3 mb-3">Редагування категорії #<?= $id ?></h1>
 
-<div class="card shadow-sm" style="max-width: 560px;">
+<div class="card shadow-sm card-form">
     <div class="card-body">
         <form method="post" action="/categories/edit.php?id=<?= $id ?>" novalidate>
             <?= csrf_field() ?>

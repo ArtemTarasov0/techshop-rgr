@@ -108,14 +108,14 @@ require __DIR__ . '/../../src/header.php';
     <table class="table table-hover align-middle mb-0">
         <thead class="table-light">
             <tr>
-                <th style="width: 100px;">Замовлення</th>
+                <th class="col-num">Замовлення</th>
                 <th>Клієнт</th>
                 <th>Товар</th>
-                <th class="text-end" style="width: 100px;">К-сть</th>
-                <th class="text-end" style="width: 140px;">Ціна за од.</th>
-                <th class="text-end" style="width: 145px;">Сума</th>
+                <th class="text-end col-num">К-сть</th>
+                <th class="text-end col-price">Ціна за од.</th>
+                <th class="text-end col-price">Сума</th>
                 <?php if (is_admin()): ?>
-                    <th class="text-end" style="width: 210px;">Дії</th>
+                    <th class="text-end col-actions">Дії</th>
                 <?php endif; ?>
             </tr>
         </thead>

@@ -74,7 +74,7 @@ require __DIR__ . '/../../src/header.php';
     </div>
 <?php endif; ?>
 
-<div class="card shadow-sm" style="max-width: 620px;">
+<div class="card shadow-sm card-form">
     <div class="card-body">
         <?php if (isset($errors['form'])): ?>
             <div class="alert alert-danger py-2"><?= h($errors['form']) ?></div>

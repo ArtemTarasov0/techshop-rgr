@@ -30,7 +30,7 @@ require __DIR__ . '/../../src/header.php';
 ?>
 <h1 class="h3 mb-3">Нова категорія</h1>
 
-<div class="card shadow-sm" style="max-width: 560px;">
+<div class="card shadow-sm card-form">
     <div class="card-body">
         <form method="post" action="/categories/create.php" novalidate>
             <?= csrf_field() ?>

@@ -26,11 +26,11 @@ require __DIR__ . '/../../src/header.php';
     <table class="table table-hover align-middle mb-0">
         <thead class="table-light">
             <tr>
-                <th style="width: 80px;">ID</th>
+                <th class="col-id">ID</th>
                 <th>Назва</th>
-                <th style="width: 120px;">Товарів</th>
+                <th class="col-num">Товарів</th>
                 <?php if (is_admin()): ?>
-                    <th class="text-end" style="width: 210px;">Дії</th>
+                    <th class="text-end col-actions">Дії</th>
                 <?php endif; ?>
             </tr>
         </thead>
