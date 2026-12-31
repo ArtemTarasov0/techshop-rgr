@@ -27,7 +27,8 @@ fi
 echo "Створюю резервну копію: backups/${FILENAME} ..."
 
 if ! docker compose exec -T db sh -c '
-    mysqldump \
+    MYSQL_PWD="$BACKUP_PASS" mysqldump \
+        -h 127.0.0.1 \
         --single-transaction \
         --quick \
         --routines \
@@ -35,8 +36,7 @@ if ! docker compose exec -T db sh -c '
         --events \
         --default-character-set=utf8mb4 \
         --set-gtid-purged=OFF \
-        -uroot \
-        -p"$MYSQL_ROOT_PASSWORD" \
+        -u"$BACKUP_USER" \
         "$MYSQL_DATABASE"
 ' 2>"$ERR_LOG" | gzip -c > "${BACKUP_FILE}.tmp"; then
     echo "Помилка під час створення дампу:" >&2

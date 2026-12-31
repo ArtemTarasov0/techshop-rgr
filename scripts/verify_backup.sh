@@ -36,7 +36,7 @@ VERIFY_DB=""
 cleanup() {
     if [ -n "$VERIFY_DB" ]; then
         docker compose exec -T db sh -c '
-            mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -e "DROP DATABASE IF EXISTS \`$1\`;"
+            MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "DROP DATABASE IF EXISTS \`$1\`;"
         ' _ "$VERIFY_DB" </dev/null >/dev/null 2>&1 || true
     fi
     rm -f "$ERR_LOG"
@@ -65,15 +65,15 @@ VERIFY_DB="${DB_NAME}_verify"
 
 echo "Створюю тимчасову БД ${VERIFY_DB} і відновлюю дамп..."
 if ! docker compose exec -T db sh -c '
-    mysql -uroot -p"$MYSQL_ROOT_PASSWORD" \
-        -e "DROP DATABASE IF EXISTS \`$1\`; CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot \
+        -e "DROP DATABASE IF EXISTS \`$1\`; CREATE DATABASE \`$1\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
 ' _ "$VERIFY_DB" </dev/null 2>"$ERR_LOG"; then
     cat "$ERR_LOG" >&2
     exit 1
 fi
 
 if ! gzip -dc "$BACKUP_FILE" | docker compose exec -T db sh -c '
-    mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$1"
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$1"
 ' _ "$VERIFY_DB" 2>"$ERR_LOG"; then
     echo "Помилка під час відновлення дампу:" >&2
     cat "$ERR_LOG" >&2
@@ -83,7 +83,7 @@ fi
 get_tables() {
     local schema="$1"
     if ! docker compose exec -T db sh -c '
-        mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" \
+        MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B -uroot \
             -e "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = '\''$1'\'' AND TABLE_TYPE = '\''BASE TABLE'\'' ORDER BY TABLE_NAME;"
     ' _ "$schema" </dev/null 2>"$ERR_LOG" | tr -d '\r'; then
         cat "$ERR_LOG" >&2
@@ -95,7 +95,7 @@ get_row_count() {
     local schema="$1"
     local table="$2"
     if ! docker compose exec -T db sh -c '
-        mysql -N -B -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT COUNT(*) FROM \`$1\`.\`$2\`;"
+        MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B -uroot -e "SELECT COUNT(*) FROM \`$1\`.\`$2\`;"
     ' _ "$schema" "$table" </dev/null 2>"$ERR_LOG" | tr -d '\r'; then
         cat "$ERR_LOG" >&2
         return 1
