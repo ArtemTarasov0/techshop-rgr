@@ -18,6 +18,14 @@ if (is_post()) {
     }
 
     if (!$errors) {
+        $chk = db()->prepare('SELECT category_id FROM categories WHERE name = :name LIMIT 1');
+        $chk->execute([':name' => $old['name']]);
+        if ($chk->fetch()) {
+            $errors['name'] = 'Категорія з такою назвою вже існує.';
+        }
+    }
+
+    if (!$errors) {
         $stmt = db()->prepare('INSERT INTO categories (name) VALUES (:name)');
         $stmt->execute([':name' => $old['name']]);
         flash('success', 'Категорію додано.');

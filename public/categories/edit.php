@@ -33,6 +33,14 @@ if (is_post()) {
     }
 
     if (!$errors) {
+        $chk = db()->prepare('SELECT category_id FROM categories WHERE name = :name AND category_id <> :id LIMIT 1');
+        $chk->execute([':name' => $old['name'], ':id' => $id]);
+        if ($chk->fetch()) {
+            $errors['name'] = 'Інша категорія вже має таку назву.';
+        }
+    }
+
+    if (!$errors) {
         $upd = db()->prepare('UPDATE categories SET name = :name WHERE category_id = :id');
         $upd->execute([':name' => $old['name'], ':id' => $id]);
         flash('success', 'Зміни збережено.');
