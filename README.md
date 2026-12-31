@@ -75,20 +75,20 @@
 & "C:\Program Files\Git\bin\bash.exe" scripts/verify_backup.sh
 ```
 
-Для автозапуску підійде Task Scheduler у Windows (програма `C:\Program Files\Git\bin\bash.exe`, аргументи `scripts/backup.sh`, Start in - папка проєкту) або `cron` у Linux/WSL.
+Для запуску за розкладом `scripts/backup.sh` можна додати в Task Scheduler (Windows) або `cron` (Linux/WSL).
 
 ## Скріншоти
 
 Обмеження прав `techshop_app` (помилка 1142):
 ![Обмеження прав](docs/images/01-grants-1142.png)
 
-Вхід і реєстрація:
+Реєстрація:
 ![Вхід і реєстрація](docs/images/02-login-register.png)
 
 Режим `viewer`:
 ![Режим viewer](docs/images/03-viewer-mode.png)
 
-Звіти (фільтр `10.12.2026 - 31.12.2026`):
+Звіти (фільтрув `10.12.2026 - 31.12.2026`):
 ![Звіти](docs/images/04-reports.png)
 
 Бекап і перевірка відновлення:
